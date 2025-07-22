@@ -5,20 +5,20 @@ description: "Implement atomic swaps on EVM-compatible blockchains using smart c
 
 ## Contract architecture
 
-Garden uses Hashed Time Lock Contracts (HTLCs) to implement atomic swap functionality on EVM chains. The contract manages the lifecycle of a swap through four main operations with enhanced signature support and flexible initiation methods:
+Garden uses Hashed Time Lock Contracts (HTLCs) to implement atomic swap functionality on EVM-based chains. The contract manages the lifecycle of a swap through four main operations with enhanced signature support and flexible initiation methods:
 
 <CardGroup cols={4}>
   <Card title="Initiate" icon="play" href="#initiate" />
   <Card title="Redeem" icon="check" href="#redeem" />
   <Card title="Refund" icon="rotate-left" href="#refund" />
-  <Card title="Instant refund" icon="bolt" href="#instant-refund" />
+  <Card title="Instant Refund" icon="bolt" href="#instant-refund" />
 </CardGroup>
 
 ## Core functions
 
 ### Initiate
 
-The initiate function creates a new HTLC by locking tokens in the contract. EVM provides different implementations for ERC20 tokens vs. native ETH:
+The initiate function creates a new HTLC by locking tokens in the contract. We provide different implementations for ERC20 tokens and native ETH:
 
 #### Basic initiation
 
@@ -28,7 +28,8 @@ function initiate(
     address redeemer,
     uint256 timelock,
     uint256 amount,
-    bytes32 secretHash
+    bytes32 secretHash,
+    bytes calldata _destinationData
 ) external
 ```
 
@@ -37,7 +38,8 @@ function initiate(
     address payable redeemer,
     uint256 timelock,
     uint256 amount,
-    bytes32 secretHash
+    bytes32 secretHash,
+    bytes calldata _destinationData
 ) external payable
 ```
 </CodeGroup>
@@ -51,7 +53,8 @@ function initiateOnBehalf(
     address redeemer,
     uint256 timelock,
     uint256 amount,
-    bytes32 secretHash
+    bytes32 secretHash,
+    bytes calldata _destinationData
 ) external
 ```
 
@@ -61,7 +64,8 @@ function initiateOnBehalf(
     address payable redeemer,
     uint256 timelock,
     uint256 amount,
-    bytes32 secretHash
+    bytes32 secretHash,
+    bytes calldata _destinationData
 ) external payable
 ```
 </CodeGroup>
@@ -75,12 +79,13 @@ function initiateWithSignature(
     uint256 timelock,
     uint256 amount,
     bytes32 secretHash,
+    bytes calldata _destinationData,
     bytes calldata signature
 ) external
 ```
 
 <Note>
-Uses EIP712 signatures for off-chain authorization, enabling gasless transactions where authorized third parties can initiate swaps on behalf of users.
+Uses EIP-712 signatures for off-chain authorization and EIP-1271 signatures for smart accounts, enabling gasless transactions where authorized third parties can initiate swaps on behalf of users.
 </Note>
 
 ### Redeem
@@ -104,7 +109,7 @@ function redeem(
 </CodeGroup>
 
 <Info>
-The secret must hash to the exact value stored during initiation using SHA256. Once revealed, this secret enables the counterparty to claim funds on the other chain. No signature required - anyone can execute if they know the secret.
+The secret must hash to the exact value stored during initiation using SHA256. Once revealed, this secret enables the counterparty to claim funds on the other chain. No signature required - anyone can execute if they know the secret and the funds are transferred to the redeemer address set at initiation.
 </Info>
 
 ### Refund
@@ -127,7 +132,7 @@ Uses absolute block numbers for timelock, which provides predictable settlement 
 
 ### Instant refund
 
-The instant refund function provides a way for the redeemer to consent to canceling the swap before the timelock expires using EIP712 signatures.
+The instant refund function provides a way for the redeemer to consent to canceling the swap before the timelock expires.
 
 <CodeGroup>
 ```solidity ERC20
@@ -146,7 +151,7 @@ function instantRefund(
 </CodeGroup>
 
 <Note>
-This requires the redeemer's EIP712 signature to prevent unauthorized instant refunds. This ensures mutual consent before the settlement window expires.
+This requires the redeemer's EIP-712 (or EIP-1271) signature to prevent unauthorized instant refunds. This ensures mutual consent before the settlement window expires.
 </Note>
 
 ## EVM-specific features
@@ -184,7 +189,7 @@ struct Order {
 **ERC20 implementation:**
 - Uses SafeERC20 for secure token transfers.
 - Requires token approval before initiation.
-- Transfers tokens via `transferFrom` and `transfer`.
+- Transfers tokens via `safeTransferFrom` and `safeTransfer`.
 
 **Native ETH implementation:**
 - Uses `payable` functions and `msg.value`.
@@ -195,9 +200,23 @@ struct Order {
 The native ETH version simplifies the user experience by eliminating the need for token approvals, while the ERC20 version provides compatibility with all standard tokens.
 </Tip>
 
-### EIP712 signature support
+### EIP-712 signature support
 
-Both contracts implement EIP712 for secure off-chain message signing:
+Both contracts implement EIP-712 for secure off-chain message signing:
+
+```solidity
+bytes32 private constant _INITIATE_TYPEHASH =
+    keccak256("Initiate(address redeemer,uint256 timelock,uint256 amount,bytes32 secretHash,bytes destinationData)");
+
+function initiateWithSignature(
+    // ...
+) external {
+    bytes32 hash = _hashTypedDataV4(
+        keccak256(abi.encode(_INITIATE_TYPEHASH, redeemer, timelock, amount, secretHash, _destinationData))
+    );
+    // ...
+}
+```
 
 ```solidity
 bytes32 private constant _REFUND_TYPEHASH = keccak256("Refund(bytes32 orderId)");
@@ -233,5 +252,5 @@ bytes32 orderID = sha256(abi.encode(
 ```
 
 <Check>
-Chain ID inclusion prevents cross-chain replay attacks, while the parameter combination ensures each order is uniquely identifiable across the network.
+Chain ID inclusion prevents cross-chain replay attacks, while the parameter combination ensures each order is uniquely identifiable across the network. In case of duplicate order ID generation, the contract reverts to prevent conflicts.
 </Check>
